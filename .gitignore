@@ -1,0 +1,19 @@
+# CMake build directories
+cmake-build-*/
+build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+# CLion local configuration
+.idea/
+
+# Compiled files
+*.o
+*.a
+*.so
+*.exe
+
+# Temporary files
+*~
+*.swp
