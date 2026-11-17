@@ -17,3 +17,7 @@ cmake_install.cmake
 # Temporary files
 *~
 *.swp
+
+# Local-only Terry files
+/TerryFile.cpp
+/TerryFile.h
