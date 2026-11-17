@@ -1,15 +1,15 @@
 // SakuyaExplorerV2: Human Made Edition
 // Or, The Terry-File. Because Terry Davis.
+// Made by Cirno Lover
 #include <QApplication>
 
 #include "MainWindow.h"
+#include "FileOperations.h"
 #include "TerryFile.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    MainWindow mainWin;
+    MainWindow mainWin(argv);
     mainWin.show();
-    TerryFile tf;
-    tf.show();
     return app.exec();
 }
