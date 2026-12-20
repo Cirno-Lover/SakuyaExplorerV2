@@ -2112,7 +2112,7 @@ fileOp(FileOperations()) {
                   "QMenu::item:selected { color: #FFFFFF; background-color: #4DA6FF; }"
                   "QCheckBox { color: #2B7FFF; }"
                   "QCheckBox::indicator { border: 1px solid #990000; }"
-                  "QCheckBox::indicator:checked { image: url(./Media/checkmark.svg); }"
+                  "QCheckBox::indicator:checked { image: url(\"" + QCoreApplication::applicationDirPath() + "/Media/checkmark.svg\"); }"
                   "QComboBox { color: #2B7FFF; }"
                   "QTabBar { color: #2B7FFF; }"
                   "QListWidget { color: #2B7FFF; border: 1px solid #2B7FFF; }"
