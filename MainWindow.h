@@ -224,7 +224,7 @@ class MainWindow : public QWidget {
     void displayProperties(const QString &path = QString());
     void openItem();
     bool checkUrls(const QList<QUrl> &urls, const QString &path);
-    void sendPasteRequests(const QString &path = QString());
+    void sendPasteRequests(const QString &path = QString(), const QMimeData *mimeData = nullptr);
     void sendTrashRequests();
     void sendDeleteRequests();
     // Bm = Bookmark

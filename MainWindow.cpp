@@ -627,9 +627,12 @@ bool MainWindow::checkUrls(const QList<QUrl> &urls, const QString &path) {
     return true;
 }
 
-void MainWindow::sendPasteRequests(const QString &path) {
+void MainWindow::sendPasteRequests(const QString &path, const QMimeData *mimeData) {
     CopyType cType;
     const QMimeData *data = clipboard->mimeData();
+    if (mimeData != nullptr) {
+        data = mimeData;
+    }
     if (!data->hasUrls()) { fail->show(); return; }
     QList<QUrl> urls = data->urls();
     QList<QString> failedPaths;
@@ -651,7 +654,9 @@ void MainWindow::sendPasteRequests(const QString &path) {
             }
             emit requestPaste(OperationHandler::CopyType::Cut, urls, path);
         }
-        clipboard->clear();
+        if (mimeData == nullptr) {
+            clipboard->clear();
+        }
     }
 }
 
@@ -939,22 +944,11 @@ QByteArray MainWindow::createCopyArray(QList<QUrl> urls, CopyType type) {
 }
 
 void MainWindow::pasteDroppedFiles(QList<QUrl> urls, CopyType type, const QString &path) {
-    const QMimeData *oldData = clipboard->mimeData();
-    QMimeData *data = new QMimeData();
-    data->setUrls(oldData->urls());
-    QByteArray backupArray = createCopyArray(oldData->urls(), type);
-    data->setData("x-special/gnome-copied-files", backupArray);
     QMimeData *clipData = new QMimeData();
     clipData->setUrls(urls);
     QByteArray array = createCopyArray(urls, type);
     clipData->setData("x-special/gnome-copied-files", array);
-    clipboard->setMimeData(clipData);
-    if (path.isEmpty()) {
-        sendPasteRequests();
-    }else {
-        sendPasteRequests(path);
-    }
-    clipboard->setMimeData(data);
+    sendPasteRequests(path, clipData);
 }
 
 void MainWindow::updateSelect() {
@@ -1429,6 +1423,7 @@ void MainWindow::setupConnections() {
         searchList->setFocus();
         searchBar->hide();
         cancelSearch->hide();
+        searchList->clear();
         QStringList directories;
         QStringList files;
         QList<QListWidgetItem> dirList;
@@ -1709,7 +1704,9 @@ void MainWindow::setupConnections() {
     QObject::connect(unzip, &QAction::triggered, this, [this]() {
         QProcess p = QProcess();
         p.setWorkingDirectory(model->filePath(listView->rootIndex()));
-        p.startDetached("unzip " + rightClickedPath);
+        p.setProgram("unzip");
+        p.setArguments(QStringList(rightClickedPath));
+        p.startDetached();
     });
     QObject::connect(openWithMenu, &QMenu::aboutToShow, this, [this]() {
         QList<QAction*> actionList = openWithMenu->actions();
