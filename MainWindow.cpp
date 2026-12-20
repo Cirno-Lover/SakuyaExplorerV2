@@ -9,22 +9,15 @@
 #include <QModelIndex>
 #include <QListView>
 #include <QDir>
-#include <QFont>
 #include <QShortcut>
 #include <QKeySequence>
 #include <QResizeEvent>
 #include <QSizePolicy>
-#include <QDesktopServices>
-#include <QUrl>
 #include <QDebug>
-#include <QFile>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QMimeData>
-#include <QFileInfoList>
 #include <QAbstractItemView>
-#include <QItemSelectionModel>
-#include <QByteArray>
 #include <QPushButton>
 #include <QStorageInfo>
 #include <QListWidget>
@@ -33,37 +26,40 @@
 #include <QVariant>
 #include <QThread>
 #include <QMessageBox>
-#include <QPushButton>
 #include <algorithm>
 #include <QTimer>
 #include <QMenu>
 #include <QAction>
 #include <QCursor>
-#include <QCoreApplication>
 #include <QDialog>
 #include <QCheckBox>
-#include <QAbstractButton>
 #include <QComboBox>
 #include <QTabWidget>
-#include <QTreeView>
 #include <QHeaderView>
 #include <QMimeDatabase>
 #include <QMimeType>
 #include <QProcess>
+#include <QTabBar>
+#include <QDateTime>
+#include <QEventLoop>
+#include <QProgressBar>
+#include <iostream>
 #pragma push_macro("signals")
 #undef signals
 
 #include <gio/gio.h>
 
 #pragma pop_macro("signals")
-#include <glib.h>
 
 #include "MainWindow.h"
+#include "SakuyaListView.h"
 
 void MainWindow::setupLayout() {
     vlayout = new QVBoxLayout(this);
     bookmarkLayout = new QVBoxLayout();
     settingsLayout = new QVBoxLayout(settingsMenu);
+    collisionLayout = new QVBoxLayout(collisionMenu);
+    accessVLayout = new QVBoxLayout();
     hlayout = new QHBoxLayout();
     opLayout = new QHBoxLayout();
 
@@ -84,9 +80,13 @@ void MainWindow::setupLayout() {
     hlayout->addWidget(searchList, 2);
     hlayout->addWidget(sakuya);
 
-    opLayout->addWidget(opProgress);
-    opLayout->addWidget(cancelOp);
-    opLayout->addWidget(cancelSearch);
+    opLayout->addWidget(opProgress, 1);
+    opLayout->addWidget(opBar, 2);
+    opLayout->addWidget(cancelOp, 2);
+    opLayout->addWidget(cancelSearch, 2);
+    opProgress->hide(); opBar->hide(); cancelOp->hide(); cancelSearch->hide();
+    cancelSearch->setMaximumWidth(cancelSearch->width() / 2);
+    cancelOp->setMaximumWidth(cancelOp->width() / 2);
 
     settingsLayout->addWidget(showHiddenCheck);
     settingsLayout->addWidget(showAllVolumesCheck);
@@ -100,6 +100,12 @@ void MainWindow::setupLayout() {
     settingsLayout->addWidget(hideFileSizeCheck);
     settingsLayout->addWidget(hideFileTypeCheck);
     settingsLayout->addWidget(hideDateModifiedCheck);
+
+    collisionLayout->addWidget(collisionText);
+    collisionLayout->addWidget(collisionOptions);
+    collisionLayout->addWidget(collisionChoiceSelected);
+
+    accessVLayout->addWidget(accessText);
 
     volumeList->hide();
     searchList->hide();
@@ -266,6 +272,7 @@ void MainWindow::setupMessageBoxes() {
     promptPasteN = promptPasteRetry->addButton("No", QMessageBox::NoRole);
     propertiesMB->setWindowTitle("Properties");
     bookmarkFail->setWindowTitle("Error");
+    pasteFail->setWindowTitle("Error");
 }
 
 void MainWindow::setupClipboard() {
@@ -332,11 +339,16 @@ void MainWindow::setupContextMenus() {
     newTab->setText("New Tab");
     renameTab->setText("Rename Tab");
     deleteTab->setText("Delete Tab");
+    unzip->setText("Unzip");
 }
 
 void MainWindow::setupDialogs() {
     settingsMenu->setWindowTitle("Settings");
     settingsMenu->setLayout(settingsLayout);
+    collisionMenu->setWindowTitle("Error");
+    collisionMenu->setLayout(collisionLayout);
+    accessDenied->setWindowTitle("Error");
+    accessDenied->setLayout(accessVLayout);
     showHiddenCheck->setCheckable(true);
     showHiddenCheck->setText("Show hidden files/directories");
     showHiddenCheck->setCheckState(boolToCheck(showHidden));
@@ -377,13 +389,17 @@ void MainWindow::setupDialogs() {
     sortOptions->addItem("File Type (Z-A)");
     sortOptions->setPlaceholderText("File sort style...");
     sortOptions->setCurrentIndex(sortStyleIndex);
+    collisionOptions->addItem("Keep both items");
+    collisionOptions->addItem("Replace file in destination");
+    collisionOptions->addItem("Skip this item");
+    collisionOptions->addItem("Cancel operation");
 }
 
 void MainWindow::setupTabs() {
     if (tabsPaths.size() == 1 && tabsPaths[0] == "") { return; }
     for (int i = 0; i < tabsPaths.size(); i++) {
         SakuyaListView *listViewTab = new SakuyaListView(this);
-        setupFileView(listViewTab);
+        setupFileView(listViewTab, tabsPaths[i]);
         QObject::connect(listViewTab, &QListView::doubleClicked, this, [this](QModelIndex index) {
             changeDir(model->filePath(index));
         });
@@ -399,9 +415,14 @@ void MainWindow::setupTabs() {
     updateSelect();
 }
 
-void MainWindow::setupFileView(SakuyaListView *view) {
+void MainWindow::setupFileView(SakuyaListView *view, const QString &path) {
     view->setModel(model);
-    view->setRootIndex(model->index(QDir::homePath()));
+    QFileInfo info(path);
+    if (path.isEmpty() || !info.exists()|| !info.isDir()) {
+        view->setRootIndex(model->index(QDir::homePath()));
+    }else {
+        view->setRootIndex(model->index(path));
+    }
     view->setRootIsDecorated(false);
     view->setItemsExpandable(false);
     view->setIndentation(0);
@@ -590,9 +611,20 @@ void MainWindow::openItem() {
         changeDir(info.absolutePath());
         changeDir(info.absoluteFilePath());
         cancelSearch->hide();
-        model->setFilter(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System);
         resetView(searchList);
     }
+}
+
+bool MainWindow::checkUrls(const QList<QUrl> &urls, const QString &path) {
+    for (QUrl url : urls) {
+        QFileInfo info(url.toLocalFile());
+        if (info.absolutePath() == path) {
+            pasteFail->setText("One or more of the selected files already exist in the target directory.");
+            pasteFail->show();
+            return false;
+        }
+    }
+    return true;
 }
 
 void MainWindow::sendPasteRequests(const QString &path) {
@@ -609,8 +641,14 @@ void MainWindow::sendPasteRequests(const QString &path) {
         }
     }else if (data->data("x-special/gnome-copied-files").startsWith("cut")) {
         if (path.isEmpty()) {
+            if (!checkUrls(urls, model->filePath(listView->rootIndex()))) {
+                return;
+            }
             emit requestPaste(OperationHandler::CopyType::Cut, urls, model->filePath(listView->rootIndex()));
         }else {
+            if (!checkUrls(urls, path)) {
+                return;
+            }
             emit requestPaste(OperationHandler::CopyType::Cut, urls, path);
         }
         clipboard->clear();
@@ -621,7 +659,7 @@ void MainWindow::sendTrashRequests() {
     if (deleting) { return; }
     if (!trashing) {
         deleteList.clear();
-        deleteList.append(listView->selectionModel()->selectedIndexes());
+        deleteList.append(listView->selectionModel()->selectedRows(0));
         deletePaths.clear();
         for (int i = 0; i < deleteList.size(); i++) {
             if (!deleteList.at(i).isValid()) { fail->show(); return; }
@@ -652,7 +690,7 @@ void MainWindow::sendDeleteRequests() {
     if (trashing) { return; }
         if (!deleting) {
             deleteList.clear();
-            deleteList.append(listView->selectionModel()->selectedIndexes());
+            deleteList.append(listView->selectionModel()->selectedRows(0));
             deletePaths.clear();
             for (int i = 0; i < deleteList.size(); i++) {
                 if (!deleteList.at(i).isValid()) { fail->show(); return; }
@@ -878,9 +916,10 @@ void MainWindow::removeTab(int index) {
 
 void MainWindow::createTab() {
     tabsPaths.append(model->filePath(listView->rootIndex()));
-    tabs->clear();
-    tabs->addTab(listView, "Home");
-    setupTabs();
+    QFileInfo info(model->filePath(listView->rootIndex()));
+    SakuyaListView *view = new SakuyaListView(this);
+    setupFileView(view, model->filePath(listView->rootIndex()));
+    tabs->addTab(view, info.fileName());
     listView->setFocus();
     QModelIndex index = model->index(0, 0, listView->rootIndex());
     listView->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
@@ -933,18 +972,26 @@ void MainWindow::updateSelect() {
 
 void MainWindow::changeDir(const QString &path) {
     QFileInfo info(path);
-    if (!info.exists() || !info.isReadable()) { pathBar->setText(model->filePath(listView->rootIndex())); return;}
+    if (!info.exists()) { pathBar->setText(model->filePath(listView->rootIndex())); return;}
     QModelIndex index = model->index(path);
     if (!index.isValid()) { pathBar->setText(model->filePath(listView->rootIndex())); return; }
+    if (!info.isReadable()) {
+        pathBar->setText(model->filePath(listView->rootIndex()));
+        accessDenied->show();
+        return;
+    }
     if (info.isDir()) {
         listView->setRootIndex(index);
         pathBar->setText(model->filePath(index));
         updateSelect();
     }else {
-        qWarning() << info.suffix();
-        if (info.suffix() == "x86_64") {
-            QProcess::startDetached(info.absoluteFilePath());
-        }else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+        QByteArray array = QUrl::fromLocalFile(info.absoluteFilePath()).toEncoded();
+        bool open = g_app_info_launch_default_for_uri(array.constData(), nullptr, nullptr);
+        bool start = false;
+        if (!open && info.isExecutable()) {
+            start = QProcess::startDetached(info.absoluteFilePath());
+        }
+        if (!open && !start) {
             openFail->show();
         }
     }
@@ -1001,7 +1048,7 @@ void MainWindow::namingF(NewType type) {
 }
 // Handles both the logic for CTRL C and CTRL X.
 void MainWindow::ctrlCX(CopyType type) {
-    QModelIndexList indexes = listView->selectionModel()->selectedIndexes();
+    QModelIndexList indexes = listView->selectionModel()->selectedRows(0);
     if (indexes.size() <= 0) { fail->show(); return; }
     QList<QUrl> urls;
     for (int i = 0; i < indexes.size(); i++) {
@@ -1198,6 +1245,7 @@ void MainWindow::setupConnections() {
             deleteConfirm->hide();
             deleteConfirm->setStyleSheet("color: #4DA6FF");
             deletePaths.clear();
+
             deleteList.clear();
         }else if (searchBar->isVisible()) {
             searchBar->hide();
@@ -1330,6 +1378,7 @@ void MainWindow::setupConnections() {
         }
         opProgress->hide();
         cancelOp->hide();
+        opBar->hide();
     });
     QObject::connect(opHandler, &OperationHandler::progressMade, this, [this](int filesDone, int filesTotal) {
         QString fD = QString::number(filesDone);
@@ -1337,9 +1386,12 @@ void MainWindow::setupConnections() {
         QString fT = QString::number(filesTotal);
         int per = (filesDone * 100) / filesTotal;
         QString percent = QString::number(per);
+        opBar->setRange(0, 100);
+        opBar->setValue(per);
         opProgress->setText(fD + " files out of " + fT + " total. " + percent + "%");
         opProgress->show();
         cancelOp->show();
+        opBar->show();
     });
     QObject::connect(cancelOp, &QPushButton::clicked, this, [this]() {
         opHandler->requestCancel();
@@ -1351,6 +1403,7 @@ void MainWindow::setupConnections() {
         }
         opProgress->hide();
         cancelOp->hide();
+        opBar->hide();
         updateSelect();
     });
     QObject::connect(ctrlShiftF, &QShortcut::activated, this, [this]() {
@@ -1468,6 +1521,8 @@ void MainWindow::setupConnections() {
         setupModelConnections();
         updateSelect();
         setupBookmarks();
+        nameBar->hide();
+        nameBar->clear();
     });
     QObject::connect(ctrlB, &QShortcut::activated, this, [this]() {
         if (listView->hasFocus()) {
@@ -1574,7 +1629,7 @@ void MainWindow::setupConnections() {
         }
         contextMenu->clear();
         if (listView->hasFocus()) {
-            QModelIndexList list = listView->selectionModel()->selectedIndexes();
+            QModelIndexList list = listView->selectionModel()->selectedRows(0);
             if (list.isEmpty()) {
                 contextMenu->addAction(newFolder);
                 contextMenu->addAction(newFile);
@@ -1582,7 +1637,7 @@ void MainWindow::setupConnections() {
                 contextMenu->addAction(properties);
                 contextMenu->addAction(newTab);
                 rightClickedPath = model->filePath(listView->rootIndex());
-            }else if (list.size() == 4) {
+            }else if (list.size() == 1) {
                 contextMenu->addAction(open);
                 contextMenu->addMenu(openWithMenu);
                 contextMenu->addAction(copy);
@@ -1592,7 +1647,11 @@ void MainWindow::setupConnections() {
                 contextMenu->addAction(permanentDelete);
                 contextMenu->addAction(properties);
                 contextMenu->addAction(addBookmark);
-            }else if (list.size() > 4) {
+                QFileInfo info(rightClickedPath);
+                if (info.suffix() == "zip") {
+                    contextMenu->addAction(unzip);
+                }
+            }else if (list.size() > 1) {
                 contextMenu->addAction(copy);
                 contextMenu->addAction(cut);
                 contextMenu->addAction(trash);
@@ -1646,6 +1705,11 @@ void MainWindow::setupConnections() {
     });
     QObject::connect(newTab, &QAction::triggered, this, [this]() {
         createTab();
+    });
+    QObject::connect(unzip, &QAction::triggered, this, [this]() {
+        QProcess p = QProcess();
+        p.setWorkingDirectory(model->filePath(listView->rootIndex()));
+        p.startDetached("unzip " + rightClickedPath);
     });
     QObject::connect(openWithMenu, &QMenu::aboutToShow, this, [this]() {
         QList<QAction*> actionList = openWithMenu->actions();
@@ -1890,6 +1954,29 @@ void MainWindow::setupConnections() {
         if (index < 0) { return; }
         changeTab(index);
     });
+    QObject::connect(opHandler, &OperationHandler::failure, this, [this](QString error) {
+        pasteFail->setText("The operation could not be performed, or may have been only partially completed.\n" + error);
+        pasteFail->show();
+    });
+    QObject::connect(opHandler, &OperationHandler::collisionFound, this, [this](QString path) {
+        collisionText->setText("File already exists in directory. What should be done?\nPath: " + path);
+        collisionMenu->show();
+    });
+    QObject::connect(collisionMenu, &QDialog::finished, this, [this]() {
+        if (collisionOptions->currentIndex() == 0) {
+            opHandler->setHandleType(OperationHandler::HandleType::Both);
+        }else if (collisionOptions->currentIndex() == 1) {
+            opHandler->setHandleType(OperationHandler::HandleType::Replace);
+        }else if (collisionOptions->currentIndex() == 2) {
+            opHandler->setHandleType(OperationHandler::HandleType::Skip);
+        }else if (collisionOptions->currentIndex() == 3) {
+            opHandler->setHandleType(OperationHandler::HandleType::SkipAll);
+        }
+        opHandler->pause();
+    });
+    QObject::connect(collisionChoiceSelected, &QPushButton::clicked, this, [this]() {
+        collisionMenu->close();
+    });
     QObject::connect(altF12, &QShortcut::activated, this, [this]() {
         qWarning() << "This is a developer debug shortcut.";
     });
@@ -1914,12 +2001,15 @@ sortStyleIndex(settings->value("sortStyle", 0).toInt()),
 pathBar(new QLineEdit(QDir::homePath(), this)),
 nameBar(new QLineEdit(this)),
 searchBar(new QLineEdit(this)),
+opBar(new QProgressBar(this)),
 sakuya(new QLabel("Huh? Where did Sakuya go?", this)),
 helpL(new QLabel("F1: Help.", this)),
 deleteConfirm(new QLabel(this)),
 opProgress(new QLabel("PLACEHOLDER", this)),
 bookmarkTitle(new QLabel("Bookmarks", this)),
 sortStyleOptionsHeader(new QLabel("File sorting style: ")),
+collisionText(new QLabel("File already exists in directory. What should be done?")),
+accessText(new QLabel("Error: Protected file.")),
 help(new QMessageBox(this)),
 openFail(new QMessageBox(this)),
 newFolderFail(new QMessageBox(this)),
@@ -1928,7 +2018,10 @@ fail(new QMessageBox(this)),
 promptPasteRetry(new QMessageBox(this)),
 propertiesMB(new QMessageBox(this)),
 bookmarkFail(new QMessageBox(this)),
+pasteFail(new QMessageBox(this)),
 settingsMenu(new QDialog(this)),
+collisionMenu(new QDialog(this)),
+accessDenied(new QDialog(this)),
 showHiddenCheck(new QCheckBox()),
 showAllVolumesCheck(new QCheckBox()),
 showBookmarksCheck(new QCheckBox()),
@@ -1940,8 +2033,10 @@ hideFileSizeCheck(new QCheckBox()),
 hideFileTypeCheck(new QCheckBox()),
 hideDateModifiedCheck(new QCheckBox()),
 sortOptions(new QComboBox()),
+collisionOptions(new QComboBox()),
 cancelOp(new QPushButton("Cancel", this)),
 cancelSearch(new QPushButton("Cancel", this)),
+collisionChoiceSelected(new QPushButton("Select")),
 volumeList(new QListWidget(this)),
 searchList(new QListWidget(this)),
 bookmarkList(new QListWidget(this)),
@@ -1964,6 +2059,7 @@ changeBookmarkPath(new QAction()),
 newTab(new QAction()),
 renameTab(new QAction()),
 deleteTab(new QAction()),
+unzip(new QAction()),
 tabs(new QTabWidget(this)),
 opHandler(new OperationHandler()),
 searchHandler(new SearchHandler()),
@@ -1989,6 +2085,7 @@ fileOp(FileOperations()) {
         setupTabs();
     }else {
         tabs->hide();
+        ctrlW->setEnabled(false);
     }
     setupConnections();
     listView->setDragEnabled(true);

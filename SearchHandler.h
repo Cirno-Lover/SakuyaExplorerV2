@@ -4,9 +4,7 @@
 
 #ifndef SAKUYAEXPLORERV2_SEARCHHANDLER_H
 #define SAKUYAEXPLORERV2_SEARCHHANDLER_H
-#include <QString>
-#include <QObject>
-#include <atomic>
+#include <QStringList>
 
 #include "FileOperations.h"
 

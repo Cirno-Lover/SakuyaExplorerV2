@@ -4,7 +4,6 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
-#include <QList>
 
 #include "SearchHandler.h"
 
@@ -37,6 +36,7 @@ void SearchHandler::requestCancel() {
 }
 
 void SearchHandler::getDirSize(const QString &path) {
+    fileOp.resetCancel();
     fileOp.resetSize();
     qint64 size = fileOp.directorySize(path);
     if (!canceled) {

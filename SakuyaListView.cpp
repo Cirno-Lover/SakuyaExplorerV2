@@ -4,11 +4,7 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
-#include <QWidget>
 #include <QMimeData>
-#include <QList>
-#include <QUrl>
-#include <QDebug>
 
 #include "SakuyaListView.h"
 

@@ -1,14 +1,13 @@
 //
 // Created by Cirno Lover on 10/27/26.
 //
-#include <QDebug>
-#include <QThread>
 #include <QStorageInfo>
-#include <atomic>
+#include <QDir>
+#include <QFileInfo>
+#include <sys/stat.h>
 
 #include "OperationHandler.h"
 
-#include <QFileInfo>
 
 void OperationHandler::countFiles(const QString &sourcePath) {
     QFileInfo info(sourcePath);
@@ -18,6 +17,10 @@ void OperationHandler::countFiles(const QString &sourcePath) {
         QDir dir(sourcePath);
         QFileInfoList list = dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden | QDir::System);
         for (int i = 0; i < list.size(); i++) {
+            if (cancelRequested) {
+                cancelRequested = false;
+                return;
+            }
             if (list[i].isFile() || list[i].isSymLink()) {
                 files++;
             }else if (list[i].isDir() && list[i].exists()) {
@@ -27,12 +30,19 @@ void OperationHandler::countFiles(const QString &sourcePath) {
     }
 }
 
+void OperationHandler::setHandleType(HandleType type) {
+    hType = type;
+}
+
 void OperationHandler::requestCancel() {
     cancelRequested = true;
     fileOp->cancel();
+    paused = false;
+    paused.notify_one();
 }
 
 void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const QString &destPath) {
+    cancelRequested = false;
     bool success = true;
     QStringList failedPaths;
     files = 0;
@@ -45,6 +55,7 @@ void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const 
             countFiles(sourcePath);
         }
         for (int i = 0; i < urls.size(); i++) {
+            bool replace = false;
             if (cancelRequested) {
                 fileOp->resetCancel();
                 cancelRequested = false;
@@ -57,23 +68,50 @@ void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const 
             }else {
                 QString sourcePath = url.toLocalFile();
                 QFileInfo info(sourcePath);
+                if (hType == HandleType::Skip) {
+                    hType = HandleType::Ask;
+                    continue;
+                }else if (hType == HandleType::SkipAll) {
+                    hType = HandleType::Ask;
+                    break;
+                }else if (hType == HandleType::Ask) {
+                    QFileInfo check(destPath + "/" + info.fileName());
+                    if (check.exists() || check.isSymLink()) {
+                        paused = true;
+                        emit collisionFound(sourcePath);
+                        paused.wait(true);
+                        i--;
+                        continue;
+                    }
+                }else if (hType == HandleType::Replace) {
+                    hType = HandleType::Ask;
+                    replace = true;
+                }else if (hType == HandleType::Both) {
+                    hType = HandleType::Ask;
+                }
                 if (info.isSymLink()) {
-                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::SymLink)) {
+                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::SymLink, replace)) {
                         fileOp->resetNF();
                         failedPaths.append(sourcePath);
                         success = false;
                     }
                 }else if (info.isFile()) {
-                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::File)) {
+                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::File, replace)) {
                         fileOp->resetNF();
                         failedPaths.append(sourcePath);
                         success = false;
                     }
                 }else if (info.isDir()) {
-                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::Folder)) {
+                    QString name = FileOperations::handleFileCollision(destPath, info.fileName());
+                    QString newPath = destPath + "/" + name;
+                    if (!fileOp->pasteFile(sourcePath, destPath, FileOperations::PasteType::Folder, replace)) {
                         fileOp->resetNF();
                         failedPaths.append(sourcePath);
                         success = false;
+                    }else if (replace) {
+                        if (!fileOp->replaceFile(destPath, newPath, info)) {
+                            success = false;
+                        }
                     }
                 }else {
                     success = false;
@@ -98,11 +136,35 @@ void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const 
             }
         }
         for (int i = 0; i < urls.size(); i++) {
+            bool replace = false;
             if (cancelRequested) {
                 fileOp->resetCancel();
                 cancelRequested = false;
                 emit filesPasted(type, true);
                 return;
+            }
+            if (hType == HandleType::Skip) {
+                hType = HandleType::Ask;
+                continue;
+            }else if (hType == HandleType::SkipAll) {
+                hType = HandleType::Ask;
+                break;
+            }else if (hType == HandleType::Ask) {
+                QString sourcePath = urls[i].toLocalFile();
+                QFileInfo info(sourcePath);
+                QFileInfo check(destPath + "/" + info.fileName());
+                if (check.exists() || check.isSymLink()) {
+                    paused = true;
+                    emit collisionFound(sourcePath);
+                    paused.wait(true);
+                    i--;
+                    continue;
+                }
+            }else if (hType == HandleType::Replace) {
+                hType = HandleType::Ask;
+                replace = true;
+            }else if (hType == HandleType::Both) {
+                hType = HandleType::Ask;
             }
             QUrl url = urls[i];
             if (url.isEmpty() || !url.isLocalFile()) {
@@ -113,24 +175,30 @@ void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const 
                 QStorageInfo sourceSt(info.absolutePath());
                 QStorageInfo destSt(destPath);
                 if ((info.isFile() || info.isSymLink()) && sourceSt.device() == destSt.device()) {
-                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::File)) {
+                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::File, replace)) {
                         failedPaths.append(sourcePath);
                         success = false;
                     }
                 }else if (info.isDir() && sourceSt.device() == destSt.device()) {
-                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::Folder)) {
+                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::Folder, replace)) {
                         failedPaths.append(sourcePath);
                         success = false;
                     }
                 }else if ((info.isFile() || info.isSymLink())) {
-                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::FileAcross)) {
+                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::FileAcross, replace)) {
                         failedPaths.append(sourcePath);
                         success = false;
                     }
                 }else if (info.isDir()) {
-                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::FolderAcross)) {
+                    QString name = FileOperations::handleFileCollision(destPath, info.fileName());
+                    QString newPath = destPath + "/" + name;
+                    if (!fileOp->moveFile(sourcePath, destPath, FileOperations::MoveType::FolderAcross, replace)) {
                         failedPaths.append(sourcePath);
                         success = false;
+                    }else if (replace) {
+                        if (!fileOp->replaceFile(destPath, newPath, info)) {
+                            success = false;
+                        }
                     }
                 }else {
                     success = false;
@@ -147,6 +215,7 @@ void OperationHandler::pasteFiles(CopyType type, const QList<QUrl> &urls, const 
 }
 
 void OperationHandler::trashFiles(QList<QString> paths, FileOperations::TrashType type) {
+    cancelRequested = false;
     files = paths.size();
     filesDone = 0;
     bool noFailures = true;
@@ -198,10 +267,22 @@ void OperationHandler::trashFiles(QList<QString> paths, FileOperations::TrashTyp
     emit trashed(noFailures);
 }
 
+void OperationHandler::pause() {
+    if (paused) {
+        paused = false;
+        paused.notify_one();
+    }else {
+        paused = true;
+    }
+}
+
 void OperationHandler::setupConnections() {
     QObject::connect(fileOp, &FileOperations::fileDone, this, [this]() {
         filesDone++;
         emit progressMade(filesDone, files);
+    });
+    QObject::connect(fileOp, &FileOperations::failure, this, [this](QString error) {
+        emit failure(error);
     });
 }
 
@@ -210,4 +291,9 @@ QObject(parent),
 fileOp(new FileOperations()) {
     setupConnections();
     cancelRequested = false;
+    paused = false;
+}
+
+OperationHandler::~OperationHandler() {
+    delete fileOp;
 }

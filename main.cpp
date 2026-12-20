@@ -4,8 +4,6 @@
 #include <QApplication>
 
 #include "MainWindow.h"
-#include "FileOperations.h"
-#include "TerryFile.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);

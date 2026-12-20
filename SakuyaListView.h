@@ -5,6 +5,9 @@
 #ifndef SAKUYAEXPLORERV2_SAKUYALISTVIEW_H
 #define SAKUYAEXPLORERV2_SAKUYALISTVIEW_H
 #include <QTreeView>
+#include <QList>
+#include <QPoint>
+#include <QUrl>
 
 class SakuyaListView : public QTreeView {
     Q_OBJECT

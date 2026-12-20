@@ -8,6 +8,8 @@
 #include <QString>
 #include <atomic>
 
+class QFileInfo;
+
 class FileOperations : public QObject{
     Q_OBJECT
     bool noFailures = true;
@@ -27,14 +29,16 @@ public:
     bool newFile(const QString &path, const QString &name);
     bool renameF(const QString &path, const QString &name);
     bool trashFile(const QString &path, TrashType type);
-    bool pasteFile(const QString &sourcePath, const QString &destPath, PasteType type);
-    bool moveFile(const QString &sourcePath, const QString &destPath, MoveType type);
+    bool pasteFile(const QString &sourcePath, const QString &destPath, PasteType type, bool replace = false);
+    bool moveFile(const QString &sourcePath, const QString &destPath, MoveType type, bool replace = false);
+    bool replaceFile(const QString &destPath, const QString &newPath, const QFileInfo &info);
     // Handles situations where a newly created or renamed file has a name that already exists.
     static QString handleFileCollision(const QString &path, const QString &name);
     qint64 directorySize(const QString &path);
     FileOperations(QObject *parent = nullptr);
 signals:
     void fileDone();
+    void failure(QString error);
 };
 
 

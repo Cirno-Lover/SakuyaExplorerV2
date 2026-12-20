@@ -10,11 +10,15 @@
 #include <QFileInfo>
 #include <QModelIndexList>
 #include <QListWidgetItem>
+#include <QByteArray>
+#include <QPoint>
+#include <QStringList>
+#include <QUrl>
+#include <QCoreApplication>
 
 #include "FileOperations.h"
 #include "OperationHandler.h"
 #include "SearchHandler.h"
-#include "SakuyaListView.h"
 
 class QShortcut;
 class QKeySequence;
@@ -39,6 +43,9 @@ class QAction;
 class QDialog;
 class QCheckBox;
 class QTabWidget;
+class SakuyaListView;
+class QTabBar;
+class QProgressBar;
 
 class MainWindow : public QWidget {
     Q_OBJECT
@@ -62,6 +69,8 @@ class MainWindow : public QWidget {
     QVBoxLayout *vlayout;
     QVBoxLayout *bookmarkLayout;
     QVBoxLayout *settingsLayout;
+    QVBoxLayout *collisionLayout;
+    QVBoxLayout *accessVLayout;
     QHBoxLayout *hlayout;
     // The layout for the progress indicator and cancel button during operations.
     QHBoxLayout *opLayout;
@@ -78,14 +87,17 @@ class MainWindow : public QWidget {
     QLineEdit *pathBar;
     QLineEdit *nameBar;
     QLineEdit *searchBar;
-    QPixmap sak{"./Media/Sakuya.png"};
+    QPixmap sak{QCoreApplication::applicationDirPath() + "/Media/Sakuya.png"};
     QLabel *sakuya;
     QLabel *helpL;
     QLabel *deleteConfirm;
+    QProgressBar *opBar;
     // op = Operation
     QLabel *opProgress;
     QLabel *bookmarkTitle;
     QLabel *sortStyleOptionsHeader;
+    QLabel *collisionText;
+    QLabel *accessText;
     QFileSystemModel *model;
     SakuyaListView *listView;
     QFileInfo deleteInfo;
@@ -133,7 +145,10 @@ class MainWindow : public QWidget {
     // MB = Message Box
     QMessageBox *propertiesMB;
     QMessageBox *bookmarkFail;
+    QMessageBox *pasteFail;
     QDialog *settingsMenu;
+    QDialog *collisionMenu;
+    QDialog *accessDenied;
     QCheckBox *showHiddenCheck;
     QCheckBox *showAllVolumesCheck;
     QCheckBox *showBookmarksCheck;
@@ -145,10 +160,12 @@ class MainWindow : public QWidget {
     QCheckBox *hideFileTypeCheck;
     QCheckBox *hideDateModifiedCheck;
     QComboBox *sortOptions;
+    QComboBox *collisionOptions;
     QPushButton *promptPasteY;
     QPushButton *promptPasteN;
     QPushButton *cancelOp;
     QPushButton *cancelSearch;
+    QPushButton *collisionChoiceSelected;
     QClipboard *clipboard;
     QListWidget *volumeList;
     QListWidget *searchList;
@@ -174,6 +191,7 @@ class MainWindow : public QWidget {
     QAction *newTab;
     QAction *renameTab;
     QAction *deleteTab;
+    QAction *unzip;
     QTabWidget *tabs;
     QTabBar *tabBar;
     // Op = Operation
@@ -193,7 +211,7 @@ class MainWindow : public QWidget {
     void setupContextMenus();
     void setupDialogs();
     void setupTabs();
-    void setupFileView(SakuyaListView *view);
+    void setupFileView(SakuyaListView *view, const QString &path = QString());
     void hideWidgets();
     bool checkRootPath(const QString &path);
     void clearDeleteConfirm();
@@ -205,6 +223,7 @@ class MainWindow : public QWidget {
     void insertNameBar();
     void displayProperties(const QString &path = QString());
     void openItem();
+    bool checkUrls(const QList<QUrl> &urls, const QString &path);
     void sendPasteRequests(const QString &path = QString());
     void sendTrashRequests();
     void sendDeleteRequests();

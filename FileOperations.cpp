@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileInfoList>
+#include <QProcess>
+#include <QUrl>
 
 #include "FileOperations.h"
 
@@ -26,7 +28,9 @@ void FileOperations::resetSize() {
 
 bool FileOperations::newFolder(const QString &path, const QString &name) {
     QDir dir(path);
-    if (!dir.mkdir(name)) {
+    QString newName = handleFileCollision(path, name);
+    if (!dir.mkdir(newName)) {
+        emit failure("ERROR: NEW FOLDER OPERATION FAILED. PATH: " + path);
         return false;
     }else {
         return true;
@@ -34,11 +38,13 @@ bool FileOperations::newFolder(const QString &path, const QString &name) {
 }
 
 bool FileOperations::newFile(const QString &path, const QString &name) {
-    QFile file(path + "/" + name);
+    QString newName = handleFileCollision(path, name);
+    QFile file(path + "/" + newName);
     if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         file.close();
         return true;
     }else {
+        emit failure("ERROR: NEW FILE OPERATION FAILED. PATH: " + path);
         return false;
     }
 }
@@ -47,6 +53,7 @@ bool FileOperations::renameF(const QString &path, const QString &name) {
     QFileInfo info(path);
     QDir dir(info.absolutePath());
     if (!dir.rename(info.fileName(), name)) {
+        emit failure("ERROR: RENAME OPERATION FAILED. PATH: " + path);
         return false;
     }else {
         return true;
@@ -56,11 +63,13 @@ bool FileOperations::renameF(const QString &path, const QString &name) {
 bool FileOperations::trashFile(const QString &path, TrashType type) {
     if (type == TrashType::Trash) {
         if (!QFile::moveToTrash(path)) {
+            emit failure("ERROR: TRASH OPERATION FAILED. PATH: " + path);
             return false;
         }
         emit fileDone();
     }else if (type == TrashType::Delete) {
         if (!QFile::remove(path)) {
+            emit failure("ERROR: DELETE OPERATION FAILED. PATH: " + path);
             return false;
         }
         emit fileDone();
@@ -69,6 +78,7 @@ bool FileOperations::trashFile(const QString &path, TrashType type) {
         QFileInfo info(path);
         if (info.canonicalFilePath() == "/" || !info.exists() || path.isEmpty() || !info.isDir() && info.isSymLink()) { return false; }
         if (!dir.removeRecursively()) {
+            emit failure("ERROR: RECURSIVE DELETE OPERATION FAILED. PATH: " + path);
             return false;
         }
         emit fileDone();
@@ -76,7 +86,7 @@ bool FileOperations::trashFile(const QString &path, TrashType type) {
     return true;
 }
 
-bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPath, PasteType type) {
+bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPath, PasteType type, bool replace) {
     if (type == PasteType::File) {
         if (canceled) { return false; }
         QFileInfo info(sourcePath);
@@ -84,9 +94,16 @@ bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPat
         QString newPath = destPath + "/" + name;
         if (!QFile::copy(sourcePath, newPath)) {
             noFailures = false;
+            emit failure("ERROR: FILE PASTE OPERATION FAILED. FILE PATH: " + sourcePath);
             return false;
         }else {
             emit fileDone();
+        }
+        if (replace) {
+            if (!replaceFile(destPath, newPath, info)) {
+                emit failure("ERROR: COULD NOT REPLACE FILE IN DESTINATION.");
+                noFailures = false;
+            }
         }
     }else if (type == PasteType::Folder) {
         QFileInfo infoS(sourcePath);
@@ -96,7 +113,7 @@ bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPat
         QDir destDir(infoD.canonicalFilePath());
         QFileInfo info(destDir.absoluteFilePath(name));
         if (info.isSymLink() || info.exists() || dir.relativeFilePath(infoD.canonicalFilePath()) == "." || !dir.relativeFilePath(infoD.canonicalFilePath()).startsWith("../")) { return false; }
-        if (!destDir.mkdir(name)) { return false; }
+        if (!destDir.mkdir(name)) { emit failure("ERROR: TOP LEVEL DIRECTORY COULD NOT BE MADE. PATH: " + sourcePath); return false; }
         QString topDir = destDir.absoluteFilePath(name);
         pasteFile(sourcePath, topDir, PasteType::Recursive);
     }else if (type == PasteType::Recursive) {
@@ -110,6 +127,7 @@ bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPat
                     QString newPath = destPath + "/" + list[i].fileName();
                     if (!QFile::link(linkPath, newPath)) {
                         noFailures = false;
+                        emit failure("ERROR: SYMLINK CREATION FAILED. FAILED PATH: " + linkPath);
                     }else {
                         emit fileDone();
                     }
@@ -121,9 +139,13 @@ bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPat
                     QString destFile = destPath + "/" + list[i].fileName();
                     if (!QFile::copy(list[i].absoluteFilePath(), destFile)) {
                         noFailures = false;
+                        emit failure("ERROR: FILE PASTE OPERATION FAILED. FILE PATH: " + list[i].absoluteFilePath());
                     }else {
                         emit fileDone();
                     }
+                }else {
+                    noFailures = false;
+                    emit failure("Unsupported file type: " + list[i].absoluteFilePath());
                 }
             }else {
                 noFailures = false;
@@ -137,21 +159,37 @@ bool FileOperations::pasteFile(const QString &sourcePath, const QString &destPat
         QString newPath = destPath + "/" + name;
         if (!QFile::link(linkPath, newPath)) {
             noFailures = false;
+            emit failure("ERROR: SYMLINK CREATION FAILED. FAILED PATH: " + linkPath);
             return false;
         }else {
             emit fileDone();
+        }
+        if (replace) {
+            if (!replaceFile(destPath, newPath, info)) {
+                emit failure("ERROR: COULD NOT REPLACE FILE IN DESTINATION.");
+                noFailures = false;
+            }
         }
     }
     return noFailures;
 }
 
-bool FileOperations::moveFile(const QString &sourcePath, const QString &destPath, MoveType type) {
+bool FileOperations::moveFile(const QString &sourcePath, const QString &destPath, MoveType type, bool replace) {
     if (type == MoveType::File) {
         QFileInfo info(sourcePath);
         QString name = handleFileCollision(destPath, info.fileName());
         QString newPath = destPath + "/" + name;
         if (QFile::rename(sourcePath, newPath)) {
+            if (replace) {
+                if (!replaceFile(destPath, newPath, info)) {
+                    emit failure("ERROR: COULD NOT REPLACE FILE IN DESTINATION.");
+                    return false;
+                }
+            }
             return true;
+        }else {
+            emit failure("ERROR: RENAME OPERATION FAILED. PATH: " + sourcePath);
+            return false;
         }
     }else if (type == MoveType::Folder) {
         QDir dir;
@@ -159,38 +197,68 @@ bool FileOperations::moveFile(const QString &sourcePath, const QString &destPath
         QString name = handleFileCollision(destPath, info.fileName());
         QString newPath = destPath + "/" + name;
         if (dir.rename(sourcePath, newPath)) {
+            if (replace) {
+                if (!replaceFile(destPath, newPath, info)) {
+                    emit failure("ERROR: COULD NOT REPLACE FILE IN DESTINATION.");
+                    return false;
+                }
+            }
             return true;
+        }else {
+            emit failure("ERROR: RENAME OPERATION FAILED. PATH: " + sourcePath);
+            return false;
         }
     }else if (type == MoveType::FileAcross) {
         QFileInfo info(sourcePath);
         if (info.isSymLink()) {
-            if (pasteFile(sourcePath, destPath, PasteType::SymLink)) {
+            if (pasteFile(sourcePath, destPath, PasteType::SymLink, replace)) {
                 resetNF();
                 return QFile::remove(sourcePath);
             }else {
                 resetNF();
+                emit failure("ERROR: CROSS-FILESYSTEM MOVED FAILED. FAILED PATH: " + sourcePath);
                 return false;
             }
         }else if (info.isFile()) {
-            if (pasteFile(sourcePath, destPath, PasteType::File)) {
+            if (pasteFile(sourcePath, destPath, PasteType::File, replace)) {
                 resetNF();
                 return QFile::remove(sourcePath);
             }else {
                 resetNF();
+                emit failure("ERROR: CROSS-FILESYSTEM MOVED FAILED. FAILED PATH: " + sourcePath);
                 return false;
             }
         }
     }else if (type == MoveType::FolderAcross) {
-        if (pasteFile(sourcePath, destPath, PasteType::Folder)) {
+        if (pasteFile(sourcePath, destPath, PasteType::Folder, replace)) {
             resetNF();
             QDir dir(sourcePath);
             return dir.removeRecursively();
         }else {
             resetNF();
+            emit failure("ERROR: CROSS-FILESYSTEM MOVED FAILED. FAILED PATH: " + sourcePath);
             return false;
         }
     }
     return false;
+}
+
+bool FileOperations::replaceFile(const QString &destPath, const QString &newPath, const QFileInfo &info) {
+    QString trashPath;
+    if (!QFile::moveToTrash(destPath + "/" + info.fileName(), &trashPath)) {
+        emit failure("ERROR: COULD NOT TRASH FILE IN DESTINATION.");
+        return false;
+    }
+    if (!QFile::rename(newPath, destPath + "/" + info.fileName())) {
+        emit failure("ERROR: COULD NOT REPLACE FILE IN DESTINATION. RESTORING ORIGINAL FILE...");
+        if (!trashPath.isEmpty() && QFile::rename(trashPath, destPath + "/" + info.fileName())) {
+            emit failure("FILE RESTORED.");
+        }else {
+            emit failure("ERROR: COULD NOT RESTORE FILE TO ORIGINAL DESTINATION.");
+        }
+        return false;
+    }
+    return true;
 }
 
 qint64 FileOperations::directorySize(const QString &path) {
@@ -215,7 +283,7 @@ QString FileOperations::handleFileCollision(const QString &path, const QString &
     QFileInfo info(path + "/" + name);
     QString trName;
     QString extension;
-    if (name.lastIndexOf(".") > 0 && !info.isDir()) {
+    if (name.lastIndexOf(".") > 0 && !info.isDir() && !info.isSymLink()) {
         trName = name.left(name.lastIndexOf('.'));
         extension = name.mid(name.lastIndexOf('.'));
     }else {
