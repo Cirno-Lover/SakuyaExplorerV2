@@ -5,6 +5,8 @@
 SakuyaExplorer is a Touhou-inspired Linux file manager. It is designed to be generally lightweight, and is coded using Qt6. It started as a simple personal
 project to learn programming, but has become a fully functional application. It has only been tested under Wayland.
 
+![SakuyaExplorer showing bookmarks, the filesystem, and Sakuya Izayoi](docs/screenshot.png)
+
 ## Installation
 
 Build requirements: a C++20 compiler, CMake 4.3 or newer, Ninja, pkg-config, Qt 6.7 or newer (Widgets, Multimedia, and Multimedia Widgets), and GLib 2.0 development files (GIO).
